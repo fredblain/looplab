@@ -8,6 +8,7 @@
 -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="version" content="1.1.0">
 <title>Loop Lab</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -129,6 +130,7 @@ select { min-width: 0; }
 .msg.good { background: var(--good-soft); color: var(--good); }
 .msg.bad { background: var(--bad-soft); color: var(--bad); }
 .msg.info { background: var(--accent-soft); }
+.link-note { margin: 0 0 12px; }
 .msg strong { font-weight: 600; }
 
 /* ---------- code view ---------- */
@@ -272,6 +274,10 @@ textarea.editor {
 .task-nav { display: flex; gap: 6px; }
 .site-foot { color: var(--muted); font-size: 0.82rem; border-top: 1px solid var(--line); padding-top: 14px; margin: 8px 0 0; }
 .site-foot a { color: inherit; }
+.site-meta { color: var(--muted); font-size: 0.82rem; margin: 10px 0 0; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.fbslot { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.fbslot a { color: var(--accent); overflow-wrap: anywhere; }
+.btn.small { padding: 4px 10px; font-size: 0.85rem; }
 .tip { font-size: 0.9rem; background: var(--accent-soft); border-radius: 8px; padding: 8px 10px; }
 .solved-badge { font-family: var(--font-body); font-size: 0.8rem; font-weight: 600; color: var(--good); margin-left: 8px; white-space: nowrap; }
 @media (max-width: 640px) { .pz-row { grid-template-columns: minmax(0, 1fr); } }
@@ -545,6 +551,7 @@ kbd {
 
 <!-- ===================== STEP THROUGH ===================== -->
 <section id="view-step" role="tabpanel" aria-labelledby="tab-step" hidden>
+  <p class="msg info link-note" id="stepLink" role="status" hidden></p>
   <div style="display:grid; gap:16px">
     <p class="intro">Run a loop <strong>one line at a time</strong> and watch the variables change.
       With <strong>Predict</strong> on, you type what will happen before Python shows you.
@@ -621,6 +628,7 @@ kbd {
 
 <!-- ===================== TRACE TABLE CHALLENGE ===================== -->
 <section id="view-trace" role="tabpanel" aria-labelledby="tab-trace" hidden>
+  <p class="msg info link-note" id="traceLink" role="status" hidden></p>
   <div style="display:grid; gap:16px">
     <p class="intro">Be the computer. Fill in the trace table <strong>one row at a time</strong>: the value of every
       variable <strong>after</strong> that line runs, and anything it prints. Values from the row above are filled
@@ -630,11 +638,21 @@ kbd {
       <label class="field"><span class="label">Program</span><select id="tPreset"></select></label>
       <span class="chip" id="tScore">Right first time: 0 / 0</span>
       <button class="btn" id="tRestart">Start again</button>
+      <button class="btn" id="tEdit">Edit code</button>
     </div>
     <div class="bench">
       <div class="panel">
         <div class="panel-head"><span class="label">Code</span><div class="legend"><span><b>&#10003;</b> the line for the current row</span></div></div>
         <ol class="code" id="tCode"></ol>
+        <div id="tEditWrap" hidden>
+          <textarea class="editor" id="tEditor" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Edit the program to trace"></textarea>
+          <div class="controls">
+            <button class="btn primary" id="tRunEdit">Trace my code</button>
+            <button class="btn" id="tCancelEdit">Cancel</button>
+            <span class="stepcount">Tab inserts 4 spaces. Your own code is not counted in your progress.</span>
+          </div>
+          <div id="tEditError" class="errbox" hidden></div>
+        </div>
       </div>
       <div class="panel">
         <div class="panel-head"><span class="label">How to fill a row</span></div>
@@ -697,7 +715,9 @@ kbd {
 </section>
 
 <p class="site-foot">Designed and edited by <a href="https://fredblain.github.io">Frédéric Blain</a>, with drafting assistance from Claude (Anthropic).
-  Content licensed under CC BY 4.0, code under the MIT License (see <code>LICENSE</code> and <code>LICENSE-CODE</code>).</p>
+  Content licensed under CC BY 4.0, code under the MIT License (see <code>LICENSE</code> and <code>LICENSE-CODE</code>).
+  Your progress is saved in this browser only.</p>
+<p class="site-meta"><strong id="verLabel"></strong><span>Practice tool, not graded. It runs a small part of Python, not full Python. Found a mistake?</span><span class="fbslot"><button type="button" class="btn small" id="fbBtn">✉ Send feedback</button></span></p>
 </main>
 
 <script>
@@ -2113,6 +2133,55 @@ function fillPresetSelect(select) {
 }
 
 // =====================================================================
+// Code from a link: #step&code=… or #trace&code=… (code in base64url, UTF-8)
+// Used by AlgoLab to open its loops here. Safety:
+// - the code stays after "#", so it never leaves the browser (not sent to the server, not in its logs);
+// - it is decoded strictly and limited in size; anything odd is refused;
+// - it is only ever shown as text and run by LoopLab's own interpreter (no eval, a 300-step limit);
+// - Step through puts it in the editor and does not run it until the student presses Run my code;
+// - it is never saved, does not count as progress, and is removed from the address bar once loaded.
+// =====================================================================
+const LINK_MAX = 4000;   // characters of code
+function readLink(hash) {
+  const parts = hash.split("&");
+  const out = { view: parts[0], code: null, error: null };
+  const param = parts.slice(1).find(x => x.startsWith("code="));
+  if (!param) return out;
+  try {
+    let b64 = param.slice(5).replace(/-/g, "+").replace(/_/g, "/");
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(b64) || b64.length > LINK_MAX * 2) throw new Error("bad encoding");
+    while (b64.length % 4) b64 += "=";
+    const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+    const code = new TextDecoder("utf-8", { fatal: true }).decode(bytes).replace(/\r\n?/g, "\n");
+    if (code.length > LINK_MAX) throw new Error("too long");
+    if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(code)) throw new Error("control characters");
+    out.code = code.replace(/\s+$/, "");
+  } catch (e) {
+    out.error = "The program in this link could not be read, so it was not loaded.";
+  }
+  return out;
+}
+function linkNote(id, kind, text) {
+  const box = $(id);
+  box.className = "msg " + kind + " link-note";
+  box.textContent = text;
+  box.hidden = false;
+}
+function openLinkedCode(link) {
+  if (link.view === "trace") {
+    if (link.error) { linkNote("traceLink", "bad", link.error); return; }
+    const r = run(link.code);
+    if (r.parseError) { linkNote("traceLink", "bad", "The program in this link has a problem: " + r.error.kind + " on line " + r.error.line + ": " + r.error.msg); return; }
+    traceFrom({ id: null, title: "Code from a link", code: link.code });
+    linkNote("traceLink", "info", "This program came from a link. It is not one of LoopLab's programs, so it does not count in your progress.");
+  } else {
+    if (link.error) { linkNote("stepLink", "bad", link.error); return; }
+    openEditor(link.code);
+    linkNote("stepLink", "info", "This program came from a link. Read it first, then press Run my code.");
+  }
+}
+
+// =====================================================================
 // Tabs (routed on the hash so a link can open a specific activity)
 // =====================================================================
 const VIEWS = ["home", "step", "trace", "puzzles"];
@@ -2129,7 +2198,17 @@ document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () =>
   const v = t.dataset.view;
   if (location.hash !== "#" + v) location.hash = v; else showView(v);
 }));
-window.addEventListener("hashchange", () => showView(location.hash.slice(1)));
+// a hash can carry code (see "Code from a link" above): load it, take it out of the address bar, then show the view
+function route() {
+  const link = readLink(location.hash.slice(1));
+  if (link.code !== null || link.error) {
+    if (link.view !== "trace") link.view = "step";
+    openLinkedCode(link);
+    history.replaceState(null, "", "#" + link.view);
+  }
+  showView(link.view);
+}
+window.addEventListener("hashchange", route);
 
 // =====================================================================
 // 1. STEP THROUGH
@@ -2142,6 +2221,7 @@ function loadProgram(code, title, note, presetId) {
   S.result = run(code);
   S.pos = 0; S.answered = new Set(); S.right = 0; S.total = 0; S.flash = [];
   $("preset").value = presetId || "";
+  if (presetId) $("stepLink").hidden = true;
   if (!presetId) {
     let custom = $("preset").querySelector('option[value=""]');
     if (!custom) { custom = el("option", { value: "", text: "Your own code" }); $("preset").prepend(custom); }
@@ -2373,15 +2453,15 @@ $("preset").addEventListener("change", e => {
 });
 
 // editor
-function openEditor() {
+function openEditor(code) {
   stopPlay(); hidePrompt();
-  $("editor").value = S.code;
+  $("editor").value = typeof code === "string" ? code : S.code;
   $("codeView").hidden = true; $("controls").hidden = true;
   $("editWrap").hidden = false; $("editError").hidden = true;
   $("editor").focus();
 }
 function closeEditor() { $("codeView").hidden = false; $("controls").hidden = false; $("editWrap").hidden = true; }
-$("btnEdit").addEventListener("click", openEditor);
+$("btnEdit").addEventListener("click", () => openEditor());
 $("cancelEdit").addEventListener("click", () => { closeEditor(); renderStep(); });
 $("runEdit").addEventListener("click", () => {
   const code = $("editor").value.replace(/\s+$/, "");
@@ -2416,6 +2496,13 @@ const T = { preset: null, rows: [], names: [], cur: 0, tries: 0, results: [] };
 
 function loadTrace(id) {
   const p = PRESETS.find(x => x.id === id) || PRESETS[0];
+  $("traceLink").hidden = true;
+  const custom = $("tPreset").querySelector('option[value=""]');
+  if (custom) custom.remove();
+  traceFrom(p);
+}
+// p: a preset, or {id: null, title, code} for code from a link (not saved, not counted)
+function traceFrom(p) {
   const r = run(p.code);
   // Programs that do not end normally: trace up to the error, or only the first rounds of an endless loop.
   let rows = r.rows;
@@ -2423,8 +2510,15 @@ function loadTrace(id) {
   if (r.error && r.error.limit) { rows = rows.slice(0, 16); T.ending = { limit: true, error: r.error }; }
   else if (r.error) { rows = rows.filter(x => !x.error); T.ending = { error: r.error }; }
   T.preset = p; T.rows = rows; T.kinds = r.kinds; T.names = allVarNames(rows); T.cur = 0; T.tries = 0; T.results = [];
-  $("tPreset").value = p.id;
-  store.set("tpreset", p.id);
+  if (p.id) {
+    $("tPreset").value = p.id;
+    store.set("tpreset", p.id);
+  } else {
+    let custom = $("tPreset").querySelector('option[value=""]');
+    if (!custom) { custom = el("option", { value: "" }); $("tPreset").prepend(custom); }
+    custom.textContent = p.title;
+    $("tPreset").value = "";
+  }
   $("tMsg").hidden = true;
   renderTrace(true);
 }
@@ -2532,8 +2626,36 @@ function checkTraceRow() {
 }
 $("tCheck").addEventListener("click", checkTraceRow);
 $("tReveal").addEventListener("click", () => { T.results[T.cur] = "shown"; T.cur++; T.tries = 0; $("tMsg").hidden = true; renderTrace(true); });
-$("tRestart").addEventListener("click", () => loadTrace(T.preset.id));
-$("tPreset").addEventListener("change", e => loadTrace(e.target.value));
+$("tRestart").addEventListener("click", () => { closeTraceEditor(); if (T.preset.id) loadTrace(T.preset.id); else traceFrom(T.preset); });
+// your own code in the trace table, as in Step through (not saved, not counted)
+function openTraceEditor() {
+  $("tEditor").value = T.preset.code;
+  $("tCode").hidden = true; $("tEditWrap").hidden = false; $("tEditError").hidden = true;
+  $("tEditor").focus();
+}
+function closeTraceEditor() { $("tCode").hidden = false; $("tEditWrap").hidden = true; }
+$("tEdit").addEventListener("click", openTraceEditor);
+$("tCancelEdit").addEventListener("click", closeTraceEditor);
+$("tRunEdit").addEventListener("click", () => {
+  const code = $("tEditor").value.replace(/\s+$/, "");
+  const r = run(code);
+  if (r.parseError) {
+    const box = $("tEditError"); box.textContent = ""; box.append(errorBox(r.error)); box.hidden = false;
+    return;
+  }
+  closeTraceEditor();
+  $("traceLink").hidden = true;
+  const same = PRESETS.find(p => p.code === code);
+  if (same) loadTrace(same.id); else traceFrom({ id: null, title: "Your own code", code });
+});
+$("tEditor").addEventListener("keydown", e => {
+  if (e.key === "Tab" && !e.shiftKey) {
+    e.preventDefault();
+    const t = e.target, s = t.selectionStart;
+    t.setRangeText("    ", s, t.selectionEnd, "end");
+  }
+});
+$("tPreset").addEventListener("change", e => { if (e.target.value) { closeTraceEditor(); loadTrace(e.target.value); } });
 $("tTable").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); checkTraceRow(); } });
 
 // =====================================================================
@@ -2858,6 +2980,52 @@ $("pzWatch").addEventListener("click", () => {
 });
 
 // =====================================================================
+// Version and feedback
+// MAJOR.MINOR.PATCH: major = a change to the activities, minor = new programs, puzzles or features,
+// patch = wording or bug fixes. Keep it in step with <meta name="version"> in the head.
+// =====================================================================
+const VERSION = "1.1.0", VERSION_DATE = "19 Nov 2026";
+// the feedback address, in two parts (as on fredblain.github.io), joined only when someone clicks "Send feedback"
+const MAIL = { user: "f.l.g.blain", domain: "tilburguniversity.edu" };
+function mailAddress() { return MAIL.user + "\u0040" + MAIL.domain; }
+// where the student is: the activity and the program or puzzle, so the email says what it is about
+function feedbackWhere() {
+  const view = VIEWS.find(v => !$("view-" + v).hidden) || "home";
+  if (view === "step") return "Step through, " + S.title;
+  if (view === "trace") return "Trace table, " + T.preset.title;
+  if (view === "puzzles") return "Line puzzles, " + puzzle().number + ". " + puzzle().title;
+  return "Start page";
+}
+function copyText(text, done) {
+  const old = () => {
+    try {
+      const ta = el("textarea", {}); ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.append(ta); ta.select();
+      const ok = document.execCommand("copy"); ta.remove(); done(ok);
+    } catch (e) { done(false); }
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => done(true), old);
+  else old();
+}
+$("fbBtn").addEventListener("click", () => {
+  const addr = mailAddress(), where = feedbackWhere();
+  const subject = "LoopLab feedback (v" + VERSION + ", " + where + ")";
+  const body = "What happened?\n\n\nWhat did you expect?\n\n\nAnything else?\n\n\n---\nLoopLab " + VERSION + " · " + where + "\n";
+  const href = "mailto:" + addr + "?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body);
+  // nothing is sent by the page: the mail app opens, and the address is shown with a Copy button for those without one
+  const slot = $("fbBtn").closest(".fbslot");
+  const link = el("a", { href, text: addr });
+  const status = el("span", { role: "status" });
+  const copy = el("button", { type: "button", class: "btn small", text: "Copy",
+    onclick: () => copyText(addr, ok => { status.textContent = ok ? "Copied." : "Select the address and copy it."; }) });
+  slot.textContent = "";
+  slot.append(document.createTextNode("If your mail app did not open, write to "), link, copy, status);
+  try { window.location.href = href; } catch (e) { /* no mail app: the address is shown */ }
+});
+$("verLabel").textContent = "LoopLab " + VERSION + ".";
+$("verLabel").title = "Version of " + VERSION_DATE;
+
+// =====================================================================
 // Start
 // =====================================================================
 fillPresetSelect($("preset"));
@@ -2879,7 +3047,7 @@ loadTrace(store.get("tpreset", "sum"));
   loadPuzzle(i >= 0 ? i : 0);
 }
 renderProgress();
-showView(location.hash.slice(1));
+route();
 </script>
 
 </body>
