@@ -669,13 +669,11 @@ kbd {
       stepping through the same program in Step through.</p>
     <div class="toolbar">
       <label class="field"><span class="label">Program</span><select id="tPreset"></select></label>
-      <span class="chip" id="tScore">Right first time: 0 / 0</span>
-      <button class="btn" id="tRestart">Start again</button>
-      <button class="btn" id="tEdit">Edit code</button>
     </div>
+    <p class="note" id="tNote" aria-live="polite"></p>
     <div class="bench">
       <div class="panel">
-        <div class="panel-head"><span class="label">Code</span><div class="legend"><span><b>&#10003;</b> the line for the current row</span></div></div>
+        <div class="panel-head"><span class="label" id="tCodeTitle">Code</span><div class="legend"><span><b>&#10003;</b> the line for the current row</span></div></div>
         <ol class="code" id="tCode"></ol>
         <div id="tEditWrap" hidden>
           <textarea class="editor" id="tEditor" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Edit the program to trace"></textarea>
@@ -685,6 +683,14 @@ kbd {
             <span class="stepcount">Tab inserts 4 spaces. Your own code is not counted in your progress.</span>
           </div>
           <div id="tEditError" class="errbox" hidden></div>
+        </div>
+        <div class="controls" id="tCodeControls">
+          <div class="predict-row">
+            <span class="chip" id="tScore">Right first time: 0 / 0</span>
+          </div>
+          <button class="btn" id="tRestart">Restart</button>
+          <span class="grow"></span>
+          <button class="btn" id="tEdit">Edit code</button>
         </div>
       </div>
       <div class="panel">
@@ -2567,6 +2573,8 @@ function renderTrace(focus) {
   const marks = {};
   if (!done) marks[rows[cur].line] = "ran";
   renderCode($("tCode"), T.preset.code, marks);
+  $("tCodeTitle").textContent = T.preset.title;
+  $("tNote").textContent = T.preset.note || "";
   const firstTry = T.results.filter(x => x === "first").length;
   $("tScore").textContent = `Right first time: ${firstTry} / ${T.results.length}`;
   $("tProgress").textContent = done ? "Finished" : `Row ${cur + 1} of ${rows.length}`;
@@ -2666,10 +2674,10 @@ $("tRestart").addEventListener("click", () => { closeTraceEditor(); if (T.preset
 // your own code in the trace table, as in Step through (not saved, not counted)
 function openTraceEditor() {
   $("tEditor").value = T.preset.code;
-  $("tCode").hidden = true; $("tEditWrap").hidden = false; $("tEditError").hidden = true;
+  $("tCode").hidden = true; $("tCodeControls").hidden = true; $("tEditWrap").hidden = false; $("tEditError").hidden = true;
   $("tEditor").focus();
 }
-function closeTraceEditor() { $("tCode").hidden = false; $("tEditWrap").hidden = true; }
+function closeTraceEditor() { $("tCode").hidden = false; $("tCodeControls").hidden = false; $("tEditWrap").hidden = true; }
 $("tEdit").addEventListener("click", openTraceEditor);
 $("tCancelEdit").addEventListener("click", closeTraceEditor);
 $("tRunEdit").addEventListener("click", () => {
